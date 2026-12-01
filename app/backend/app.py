@@ -85,13 +85,16 @@ def speedtest_payload():
 
 @app.route('/api/student/measurement', methods=['POST'])
 def create_measurement():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     required = ['client_id', 'location_name', 'task_type_id',
                 'speed_mbps', 'latency_ms', 'jitter_ms']
     for f in required:
         if f not in data:
             return jsonify({"error": f"Missing required field: {f}"}), 400
-    mid, breached = db.save_measurement(data)   # Mongo insert + MySQL incident on breach
+    try:
+        mid, breached = db.save_measurement(data)   # Mongo insert + MySQL incident on breach
+    except (TypeError, ValueError) as e:
+        return jsonify({"error": f"Invalid metric value: {e}"}), 400
     return jsonify({"measurement_id": mid, "breached": breached}), 201
 
 
@@ -249,7 +252,7 @@ def admin_allocate():
 def schedule_event():
     """Book an event: re-run the allocation against current bookings and insert one
     event row per assigned room. Rejects rooms that got taken in the meantime."""
-    d = request.get_json() or {}
+    d = request.get_json(silent=True) or {}
     for f in ('event', 'attendees', 'date', 'start', 'end'):
         if f not in d:
             return jsonify({"error": f"Missing field: {f}"}), 400
@@ -260,13 +263,13 @@ def schedule_event():
     plan = db.allocate_event(d['event'], int(d['attendees']), hour, start_dt, end_dt)
     if not plan['rooms']:
         return jsonify({"error": "No free rooms for that slot.", **plan}), 409
-    for rm in plan['rooms']:
-        loc = db.sql("SELECT location_id FROM location WHERE location_name=%s", (rm['location_name'],), one=True)
-        if not loc:
-            continue
-        db.execute("""INSERT INTO event (event_name, event_type, location_id, start_time, end_time, expected_attendance)
-                      VALUES (%s,%s,%s,%s,%s,%s)""",
-                   (plan['event'], d['event'], loc['location_id'], start_dt, end_dt, rm['assign']))
+    # Atomic booking: a concurrent admin cannot slip a conflicting event in
+    # between the allocation and the inserts; the transaction holds a row
+    # lock on overlapping events and rolls back if any room was taken.
+    conflicts = db.book_event_rooms(plan['event'], d['event'], start_dt, end_dt, plan['rooms'])
+    if conflicts:
+        return jsonify({"error": "Some rooms were taken while booking.",
+                        "conflicts": conflicts, **plan}), 409
     return jsonify({"scheduled": True, **plan}), 201
 
 
@@ -278,14 +281,16 @@ def threshold():
             return jsonify({"error": "No threshold profile"}), 404
         return jsonify({"min_health_score": t.get('min_health_score', 40),
                         "breached_count": db.count_breached()})
-    data = request.get_json()
-    sets, params = [], []
-    for f in ('min_health_score',):
-        if f in data:
-            sets.append(f"{f}=%s"); params.append(data[f])
-    if not sets:
+    data = request.get_json(silent=True) or {}
+    if 'min_health_score' not in data:
         return jsonify({"error": "No threshold fields provided"}), 400
-    db.execute(f"UPDATE threshold_profile SET {', '.join(sets)}", params)
+    try:
+        mhs = int(data['min_health_score'])
+    except (TypeError, ValueError):
+        return jsonify({"error": "min_health_score must be an integer"}), 400
+    if not 0 <= mhs <= 100:
+        return jsonify({"error": "min_health_score must be between 0 and 100"}), 400
+    db.execute("UPDATE threshold_profile SET min_health_score=%s", (mhs,))
     t = db.get_threshold()
     return jsonify({"min_health_score": t.get('min_health_score', 40),
                     "breached_count": db.count_breached()})
@@ -304,7 +309,7 @@ def get_events():
 
 @app.route('/api/admin/event', methods=['POST'])
 def create_event():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     required = ['event_name', 'event_type', 'location_name', 'start_time', 'end_time', 'expected_attendance']
     for f in required:
         if f not in data:
@@ -324,6 +329,10 @@ def create_event():
 
 if __name__ == '__main__':
     # Local dev entry point. In production, gunicorn imports `app` directly
-    # (see Dockerfile) and this block is not used.
+    # (see Dockerfile) and this block is not used. Debug mode exposes the
+    # Werkzeug interactive debugger, which can execute code remotely, so it
+    # is opt-in via FLASK_DEBUG=1 rather than always on.
     port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=True)
+    debug = os.environ.get('FLASK_DEBUG', '').lower() in ('1', 'true', 'yes')
+    host = os.environ.get('HOST', '127.0.0.1')
+    app.run(host=host, port=port, debug=debug)

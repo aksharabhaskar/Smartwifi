@@ -4,8 +4,8 @@
 - Health scoring: good > bad, bounded 0–100; Decimal thresholds don't crash.
 - `evaluate` breach + severity grading correct; guarded against an empty `threshold_profile`.
 - `_metrics_of` reads nested (backend) and flat (seed) docs; haversine distances sane.
-- Task-fit weighting ranks suitable rooms high; `plan_event` never exceeds a room's capacity.
-- `nearby_aps`, `list_incidents`, `plan_event` run without errors on mock data and return the fields the UI expects (incl. `capacity`).
+- Task-fit weighting ranks suitable rooms high; `allocate_event` never exceeds a room's capacity.
+- `nearby_aps`, `list_incidents`, `allocate_event` run without errors on mock data and return the fields the UI expects (incl. `capacity`).
 - No dead JS references; HTML tags balanced; both Python files parse.
 
 The checks below need your live MySQL + Mongo + Flask.

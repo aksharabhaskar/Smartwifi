@@ -337,6 +337,11 @@ DEMO.kpis=(()=>{const s=DEMO.aps.map(a=>a.network);return{clients_online:312,aps
 
 /* ===== helpers ===== */
 async function getJSON(u){const c=new AbortController(),id=setTimeout(()=>c.abort(),3500);try{const r=await fetch(u,{signal:c.signal});clearTimeout(id);if(!r.ok)throw 0;return await r.json();}catch(e){clearTimeout(id);throw e;}}
+/* Escape user-controlled strings before dropping them into innerHTML templates.
+   Room / AP / event / task names can come from the admin API, which has no login,
+   so without escaping an attacker could inject a <script> that runs for every
+   admin opening the dashboard. */
+const esc=v=>v==null?'':String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ri=v=>v==null?'—':Math.round(v);
 const devHex=q=>q==null?'#c0c6cf':q>=60?'#73bf3f':q>=40?'#e0920a':'#e0453b';
 const netHex=q=>q==null?'#949aa3':q>=60?'#3ba55d':q>=40?'#e0920a':'#e0453b';
@@ -444,7 +449,7 @@ function ddCol(el,pts,{h=240}={}){
 }
 function topList(el,items,{max,color}={}){
   const mx=max||Math.max(...items.map(i=>i.val),1);
-  el.innerHTML=items.map(it=>{const col=color||netHex(it.val);return `<div class="tlrow"><span class="tln">${it.name}</span><span class="tlbarwrap"><span class="tlbar" style="width:${Math.max(4,100*it.val/mx)}%;background:${col}"></span></span><span class="tlv">${ri(it.val)}</span></div>`;}).join('');
+  el.innerHTML=items.map(it=>{const col=color||netHex(it.val);return `<div class="tlrow"><span class="tln">${esc(it.name)}</span><span class="tlbarwrap"><span class="tlbar" style="width:${Math.max(4,100*it.val/mx)}%;background:${col}"></span></span><span class="tlv">${ri(it.val)}</span></div>`;}).join('');
 }
 function spark(vals,color){const W=88,H=24,n=vals.length,mx=Math.max(...vals,1),mn=Math.min(...vals);const X=i=>(W-2)*i/(n-1)+1,Y=v=>H-2-(H-4)*((v-mn)/((mx-mn)||1));
   let d='M'+X(0)+','+Y(vals[0]);for(let i=1;i<n;i++)d+=' L'+X(i)+','+Y(vals[i]);
@@ -538,11 +543,11 @@ function renderTopology(){
   s+=dev(ctrlX+3,cy-3,'#5b86c4');s+=dev(ctrlX,cy+1,'#4a76b8');
   s+=`<text x="${ctrlX}" y="${cy+22}" text-anchor="middle" font-size="10" fill="var(--ink2)" font-weight="600">ISE-WLC-01</text>`;
   // floor nodes
-  fnames.forEach(f=>{const y=floorY[f];s+=dev(floorX,y,'#73bf3f',34,16);s+=`<text x="${floorX-24}" y="${y+3.5}" text-anchor="end" font-size="11" fill="var(--ink2)" font-weight="600">${f}</text>`;});
+  fnames.forEach(f=>{const y=floorY[f];s+=dev(floorX,y,'#73bf3f',34,16);s+=`<text x="${floorX-24}" y="${y+3.5}" text-anchor="end" font-size="11" fill="var(--ink2)" font-weight="600">${esc(f)}</text>`;});
   // AP nodes
   leaves.forEach(({a})=>{const y=yOf[a.ap_name],col=devHex(a.network);s+=dev(apX,y,col,30,15);
-    s+=`<text x="${apX-22}" y="${y-1}" text-anchor="end" font-size="11" fill="var(--ink)" font-weight="500">${a.location_name||a.ap_name}</text>`;
-    s+=`<text x="${apX-22}" y="${y+10}" text-anchor="end" font-size="9" fill="var(--muted2)">${a.ap_name} · ${ri(a.usual_clients)} cl · ${a.network==null?'—':a.network}/100</text>`;});
+    s+=`<text x="${apX-22}" y="${y-1}" text-anchor="end" font-size="11" fill="var(--ink)" font-weight="500">${esc(a.location_name||a.ap_name)}</text>`;
+    s+=`<text x="${apX-22}" y="${y+10}" text-anchor="end" font-size="9" fill="var(--muted2)">${esc(a.ap_name)} · ${ri(a.usual_clients)} cl · ${a.network==null?'—':a.network}/100</text>`;});
   box.innerHTML=s+'</svg>';
 }
 function renderBusiest(){
@@ -550,10 +555,10 @@ function renderBusiest(){
   const aps=ADMIN_APS.filter(a=>(a.ap_name||'').toLowerCase().includes(q)||(a.location_name||'').toLowerCase().includes(q));
   const mx=Math.max(...ADMIN_APS.map(a=>a.usual_clients||0),1);document.getElementById('cBusy').textContent=aps.length+' of '+ADMIN_APS.length;
   busyBody.innerHTML=aps.length?aps.map(a=>{const n=a.network;const bar=(v,m,c)=>`<span class="qv"><span class="qvn">${ri(v)}</span><span class="qvbar"><i style="width:${Math.max(3,100*(v||0)/m)}%;background:${c}"></i></span></span>`;
-    return `<tr><td class="apn">${a.ap_name||'—'}</td><td>${a.location_name||'—'}</td>
+    return `<tr><td class="apn">${esc(a.ap_name)||'—'}</td><td>${esc(a.location_name)||'—'}</td>
       <td class="r">${bar(a.usual_clients,mx,'var(--blue)')}</td>
       <td class="r tab" style="color:var(--muted)">${ri(a.capacity)}</td>
-      <td><span class="trend" data-vals="${fakeTrend(a.ap_name,a.usual_clients).map(v=>Math.round(v)).join(',')}" data-col="${netHex(n)}" data-nm="${(a.location_name||a.ap_name||'').replace(/"/g,'')}">${spark(fakeTrend(a.ap_name,a.usual_clients),netHex(n))}</span></td>
+      <td><span class="trend" data-vals="${fakeTrend(a.ap_name,a.usual_clients).map(v=>Math.round(v)).join(',')}" data-col="${netHex(n)}" data-nm="${esc(a.location_name||a.ap_name||'')}">${spark(fakeTrend(a.ap_name,a.usual_clients),netHex(n))}</span></td>
       <td class="r"><span class="qv"><span class="qvn" style="color:${netHex(n)}">${n==null?'—':ri(n)}</span><span class="qvbar"><i style="width:${n==null?0:n}%;background:${netHex(n)}"></i></span></span></td>
       <td>${a.consistently_busy?'<span class="pill p-amber">Consistently busy</span>':'<span class="pill p-grey">Normal</span>'}</td></tr>`;}).join('')
     :'<tr><td colspan="7" class="empty">No access points match.</td></tr>';
@@ -563,16 +568,16 @@ function renderIncidents(){
   const q=(document.getElementById('incSearch')?.value||'').toLowerCase();
   const rows=INCIDENTS.filter(x=>(x.location_name||'').toLowerCase().includes(q));document.getElementById('cEvents');
   incBody.innerHTML=rows.length?rows.map(x=>{const h=x.health_score,hc=h<20?'var(--red)':h<40?'var(--amber)':'var(--ink)',sc=x.severity==='Critical'?'var(--red)':'var(--amber)';
-    return `<tr class="tintbad"><td>${x.location_name||'—'}</td><td class="apn">${x.ap_name||'—'}</td><td class="tab" style="color:var(--muted)">${(x.timestamp||'').slice(5,16)}</td>
-      <td class="r tab" style="color:${hc};font-weight:700">${ri(h)}</td><td><span class="sev" style="color:${sc}"><i style="background:${sc}"></i>${x.severity||'—'}</span></td>
-      <td style="color:var(--muted)">${x.trigger_metric||'—'}</td><td class="r tab">${x.speed_mbps}</td><td class="r tab">${x.latency_ms}</td><td class="r tab">${x.jitter_ms}</td></tr>`;}).join('')
+    return `<tr class="tintbad"><td>${esc(x.location_name)||'—'}</td><td class="apn">${esc(x.ap_name)||'—'}</td><td class="tab" style="color:var(--muted)">${esc((x.timestamp||'').slice(5,16))}</td>
+      <td class="r tab" style="color:${hc};font-weight:700">${ri(h)}</td><td><span class="sev" style="color:${sc}"><i style="background:${sc}"></i>${esc(x.severity)||'—'}</span></td>
+      <td style="color:var(--muted)">${esc(x.trigger_metric)||'—'}</td><td class="r tab">${x.speed_mbps}</td><td class="r tab">${x.latency_ms}</td><td class="r tab">${x.jitter_ms}</td></tr>`;}).join('')
     :'<tr><td colspan="9" class="empty">No incidents — reports appear when a measurement breaches the health threshold.</td></tr>';
 }
 function groupEvents(ev){const m={};(ev||[]).forEach(e=>{const k=e.event_name+'|'+e.start_time+'|'+e.end_time;(m[k]=m[k]||{name:e.event_name,start:e.start_time,end:e.end_time,rooms:[],total:0});m[k].rooms.push(e.location_name);m[k].total+=+e.expected_attendance||0;});return Object.values(m).sort((a,b)=>(a.start||'').localeCompare(b.start||''));}
 function evStatus(ev){const now=new Date(),s=new Date((ev.start||'').replace(' ','T')),e=new Date((ev.end||'').replace(' ','T'));if(isNaN(s))return{t:'Scheduled',c:'p-blue'};if(now<s)return{t:'Upcoming',c:'p-blue'};if(now>e)return{t:'Done',c:'p-grey'};return{t:'Live now',c:'p-green'};}
 function fmtWhen(ev){const s=ev.start||'',e=ev.end||'';return s.slice(0,10)===e.slice(0,10)?`${s.slice(5,10)} · ${s.slice(11,16)}–${e.slice(11,16)}`:`${s.slice(5,16)} – ${e.slice(5,16)}`;}
 function renderEvents(ev){const g=groupEvents(ev);document.getElementById('cEvents').textContent=g.length?('· '+g.length):'';
-  evBody.innerHTML=g.length?g.map(e=>{const st=evStatus(e);return `<tr><td style="font-weight:600">${e.name}</td><td class="r tab">${e.total}</td><td class="tab" style="color:var(--muted)">${fmtWhen(e)}</td><td><span class="pill p-grey" style="margin-right:6px">${e.rooms.length} room${e.rooms.length>1?'s':''}</span><span style="color:var(--muted)">${e.rooms.join(', ')}</span></td><td><span class="pill ${st.c}">${st.t}</span></td></tr>`;}).join(''):'<tr><td colspan="5" class="empty">No events scheduled.</td></tr>';}
+  evBody.innerHTML=g.length?g.map(e=>{const st=evStatus(e);return `<tr><td style="font-weight:600">${esc(e.name)}</td><td class="r tab">${e.total}</td><td class="tab" style="color:var(--muted)">${esc(fmtWhen(e))}</td><td><span class="pill p-grey" style="margin-right:6px">${e.rooms.length} room${e.rooms.length>1?'s':''}</span><span style="color:var(--muted)">${esc(e.rooms.join(', '))}</span></td><td><span class="pill ${st.c}">${esc(st.t)}</span></td></tr>`;}).join(''):'<tr><td colspan="5" class="empty">No events scheduled.</td></tr>';}
 async function planAllocation(){
   const ev=pEvent.value,att=+pAttend.value||0,date=pDate.value,sh=+pStart.value,eh=+pEnd.value;
   if(eh<=sh){banner('err','End time must be after start time.');pTable.innerHTML='';pSchedule.style.display='none';return;}
@@ -580,7 +585,7 @@ async function planAllocation(){
   if(d.feasible){banner('ok',`All ${att} students fit across ${d.rooms.length} room${d.rooms.length>1?'s':''}, ${sh}:00–${eh}:00.`);pSchedule.style.display='block';}
   else if(d.rooms.length){banner('warn',`Only ${d.placed} of ${att} fit — ${d.unplaceable} can't be placed then. Try another slot or fewer students.`);pSchedule.style.display='block';}
   else{banner('err','No free rooms for this slot.');pSchedule.style.display='none';}
-  pTable.innerHTML=d.rooms.length?`<div class="tscroll"><table><thead><tr><th>Room</th><th class="r">Students</th><th class="r">Capacity</th><th class="r">Network</th></tr></thead><tbody>${d.rooms.map(r=>`<tr><td>${r.location_name}</td><td class="r tab" style="color:var(--blue);font-weight:700">${r.assign}</td><td class="r tab" style="color:var(--muted)">${r.capacity}</td><td class="r"><span class="pill ${netPill(r.network)}">${ri(r.network)}</span></td></tr>`).join('')}</tbody></table></div>`:'';
+  pTable.innerHTML=d.rooms.length?`<div class="tscroll"><table><thead><tr><th>Room</th><th class="r">Students</th><th class="r">Capacity</th><th class="r">Network</th></tr></thead><tbody>${d.rooms.map(r=>`<tr><td>${esc(r.location_name)}</td><td class="r tab" style="color:var(--blue);font-weight:700">${r.assign}</td><td class="r tab" style="color:var(--muted)">${r.capacity}</td><td class="r"><span class="pill ${netPill(r.network)}">${ri(r.network)}</span></td></tr>`).join('')}</tbody></table></div>`:'';
 }
 function demoAllocate(ev,att,sh,eh){const et=DEMO.etypes.find(x=>x.key===ev)||DEMO.etypes[0],conserve=et.priority>=5;
   const busy=new Set(DEMO.events.filter(e=>{const s=+e.start_time.slice(11,13),en=+e.end_time.slice(11,13);return s<eh&&en>sh;}).map(e=>e.location_name));
@@ -597,22 +602,25 @@ async function scheduleEvent(){const ev=pEvent.value,att=+pAttend.value||0,date=
 /* ===== STUDENT ===== */
 async function loadStudent(){
   const [tasks,apmap]=await Promise.all([getJSON(`${API}/student/tasks`).then(x=>x&&x.length?x:DEMO.tasks).catch(()=>DEMO.tasks),getJSON(`${API}/student/ap-map`).then(x=>x&&x.length?x:DEMO.aps).catch(()=>DEMO.aps)]);
-  TASKS=tasks;APMAP=apmap;taskRow.innerHTML=TASKS.map(t=>`<span class="tchip" data-id="${t.task_type_id}" onclick="pickTask(${t.task_type_id})">${t.task_name}</span>`).join('');
+  TASKS=tasks;APMAP=apmap;taskRow.innerHTML=TASKS.map(t=>`<span class="tchip" data-id="${+t.task_type_id}" onclick="pickTask(${+t.task_type_id})">${esc(t.task_name)}</span>`).join('');
   if(TASKS.length)pickTask(TASKS[0].task_type_id);
   SELECTED_LOC=SELECTED_LOC||(APMAP[0]?{ap_name:APMAP[0].ap_name,location_name:APMAP[0].location_name,floor:APMAP[0].floor}:null);
-  if(SELECTED_LOC)locSel.innerHTML=`${SELECTED_LOC.location_name} ${SELECTED_LOC.floor!=null?`<span>· ${SELECTED_LOC.floor} floor</span>`:''}`;
+  if(SELECTED_LOC)locSel.innerHTML=`${esc(SELECTED_LOC.location_name)} ${SELECTED_LOC.floor!=null?`<span>· ${esc(SELECTED_LOC.floor)} floor</span>`:''}`;
   renderLocList();loadNearby();
   const byLoad=[...APMAP].filter(x=>x.usual_clients!=null).sort((a,b)=>a.usual_clients-b.usual_clients);
-  quietBody.innerHTML=byLoad.slice(0,6).map((c,i)=>`<tr><td>${c.location_name}${i===0?' <span class="pill p-green" style="margin-left:5px">quietest</span>':''}</td><td class="r tab">${ri(c.usual_clients)}</td></tr>`).join('')||'<tr><td colspan="2" class="empty">No data.</td></tr>';
-  usualBody.innerHTML=[...byLoad].reverse().map(x=>`<tr><td>${x.location_name}</td><td class="r tab">${ri(x.usual_clients)}</td></tr>`).join('')||'<tr><td colspan="2" class="empty">No data.</td></tr>';
+  quietBody.innerHTML=byLoad.slice(0,6).map((c,i)=>`<tr><td>${esc(c.location_name)}${i===0?' <span class="pill p-green" style="margin-left:5px">quietest</span>':''}</td><td class="r tab">${ri(c.usual_clients)}</td></tr>`).join('')||'<tr><td colspan="2" class="empty">No data.</td></tr>';
+  usualBody.innerHTML=[...byLoad].reverse().map(x=>`<tr><td>${esc(x.location_name)}</td><td class="r tab">${ri(x.usual_clients)}</td></tr>`).join('')||'<tr><td colspan="2" class="empty">No data.</td></tr>';
 }
 function pickTask(id){TASK=TASKS.find(t=>t.task_type_id===id)||null;document.querySelectorAll('#taskRow .tchip').forEach(c=>c.classList.toggle('on',+c.dataset.id===id));}
 function toggleLoc(){locPanel.classList.toggle('hide');if(!locPanel.classList.contains('hide')){locQ.value='';renderLocList();locQ.focus();}}
 document.addEventListener('click',e=>{if(!e.target.closest('.locpick'))locPanel.classList.add('hide');});
 function renderLocList(){const q=(locQ.value||'').toLowerCase(),rows=APMAP.filter(a=>(a.location_name||'').toLowerCase().includes(q)||(a.ap_name||'').toLowerCase().includes(q)),byF={};
   rows.forEach(a=>{const f=a.floor!=null?a.floor+' floor':'Other';(byF[f]=byF[f]||[]).push(a);});
-  locList.innerHTML=Object.keys(byF).length?Object.entries(byF).map(([f,arr])=>`<div class="locgrp">${f}</div>`+arr.map(a=>`<div class="locitem" onclick='setLoc(${JSON.stringify({ap_name:a.ap_name,location_name:a.location_name,floor:a.floor})})'><svg width="15" height="15" viewBox="0 0 24 24" fill="none" style="color:var(--violet)"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" stroke="currentColor" stroke-width="2"/></svg>${a.location_name}<span class="apn">${a.ap_name}</span></div>`).join('')).join(''):'<div class="empty">No match.</div>';}
-function setLoc(o){SELECTED_LOC=o;locSel.innerHTML=`${o.location_name} ${o.floor!=null?`<span>· ${o.floor} floor</span>`:''}`;locPanel.classList.add('hide');loadNearby();}
+  /* The onclick payload is double-serialised: JSON.stringify builds the JS
+     literal, esc() then HTML-escapes the quotes so the attribute parser
+     can't be escaped by a '> or " in a room name. */
+  locList.innerHTML=Object.keys(byF).length?Object.entries(byF).map(([f,arr])=>`<div class="locgrp">${esc(f)}</div>`+arr.map(a=>`<div class="locitem" onclick="setLoc(${esc(JSON.stringify({ap_name:a.ap_name,location_name:a.location_name,floor:a.floor}))})"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" style="color:var(--violet)"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" stroke="currentColor" stroke-width="2"/></svg>${esc(a.location_name)}<span class="apn">${esc(a.ap_name)}</span></div>`).join('')).join(''):'<div class="empty">No match.</div>';}
+function setLoc(o){SELECTED_LOC=o;locSel.innerHTML=`${esc(o.location_name)} ${o.floor!=null?`<span>· ${esc(o.floor)} floor</span>`:''}`;locPanel.classList.add('hide');loadNearby();}
 let livePts=[];
 function drawMeter(){const svg=document.getElementById('mGraph'),W=600,H=118,n=livePts.length;if(!n){svg.innerHTML='';return;}const mx=Math.max(1,...livePts);
   const X=i=>W*(n===1?1:i/Math.max(n-1,1)),Y=v=>H-4-(H-10)*v/mx;let d='M'+X(0)+','+Y(livePts[0]);for(let i=1;i<n;i++)d+=' L'+X(i)+','+Y(livePts[i]);
@@ -643,7 +651,8 @@ async function runTest(){
     else{mPhase.textContent='Testing latency';activeStat('latency');speed=await simRun(showLat,v=>{showJit(v);mPhase.textContent='Testing download';activeStat('jitter');mBig.textContent='0';},showDL);}
   }catch(e){mPhase.textContent='Could not measure — is the server running?';checkBtn.disabled=false;checkBtn.textContent='Check my spot';return;}
   activeStat(null);const latency=latencies[latencies.length-1]||0;const m={speed_mbps:+speed.toFixed(1),latency_ms:+latency.toFixed(1),jitter_ms:+jitter.toFixed(1)};const h=healthOf(m);
-  mPhase.textContent=`${SELECTED_LOC.location_name} · live result`;mUnit.textContent='Mbps';mBig.textContent=m.speed_mbps.toFixed(1);setStat('latency',Math.round(m.latency_ms));setStat('jitter',m.jitter_ms);
+  mPhase.textContent=`${SELECTED_LOC.location_name} · live result`;/* textContent, safe */
+  mUnit.textContent='Mbps';mBig.textContent=m.speed_mbps.toFixed(1);setStat('latency',Math.round(m.latency_ms));setStat('jitter',m.jitter_ms);
   let o=0;const oi=setInterval(()=>{o+=Math.ceil(h/18);if(o>=h){o=h;clearInterval(oi);}document.getElementById('v-overall').textContent=Math.round(o);},40);
   checkBtn.disabled=false;checkBtn.textContent='Check my spot';showVerdict(m);
   if(API_OK){const sid=studentId();fetch(`${API}/student/measurement`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:sid,student_id:sid,ap_name:SELECTED_LOC.ap_name,location_name:SELECTED_LOC.location_name,task_type_id:TASK.task_type_id,...m})}).then(r=>r.json()).then(()=>loadNearby()).catch(()=>{});}
@@ -651,18 +660,18 @@ async function runTest(){
 function taskScore(m,t){const c=(x,a,b)=>Math.max(a,Math.min(b,x));const s=c(m.speed_mbps/100,0,1),l=c(1-m.latency_ms/200,0,1),j=c(1-m.jitter_ms/50,0,1),sum=(t.speed_weight+t.latency_weight+t.jitter_weight)||1;return Math.round(100*(s*t.speed_weight+l*t.latency_weight+j*t.jitter_weight)/sum);}
 function showVerdict(m){const scored=TASKS.map(t=>({name:t.task_name,id:t.task_type_id,score:taskScore(m,t)})),pick=scored.find(s=>s.id===TASK.task_type_id);
   const type=pick.score>=70?'ok':pick.score>=55?'warn':'err',word=pick.score>=70?'Great for':pick.score>=55?'Usable for':'Not ideal for',ico=type==='ok'?'✓':type==='warn'?'!':'✕';
-  verdict.innerHTML=`<div class="banner ${type}">${ico} ${word} ${pick.name} · ${pick.score}/100</div>`;
+  verdict.innerHTML=`<div class="banner ${type}">${ico} ${word} ${esc(pick.name)} · ${pick.score}/100</div>`;
   const others=scored.filter(s=>s.id!==pick.id).sort((a,b)=>b.score-a.score);
-  moreTasks.innerHTML=`<details class="more"><summary>See all activities ▾</summary>${others.map(s=>{const c=s.score>=70?'var(--green)':s.score>=55?'var(--amber)':'var(--red)';return `<div class="vrow"><span>${s.name}</span><span class="tab" style="color:${c};font-weight:700">${s.score}/100</span></div>`;}).join('')}</details>`;}
+  moreTasks.innerHTML=`<details class="more"><summary>See all activities ▾</summary>${others.map(s=>{const c=s.score>=70?'var(--green)':s.score>=55?'var(--amber)':'var(--red)';return `<div class="vrow"><span>${esc(s.name)}</span><span class="tab" style="color:${c};font-weight:700">${s.score}/100</span></div>`;}).join('')}</details>`;}
 async function loadNearby(){if(!SELECTED_LOC)return;const box=document.getElementById('prox');let d;try{d=await getJSON(`${API}/student/nearby-aps?location_name=${encodeURIComponent(SELECTED_LOC.location_name)}`);if(!d.rooms||!d.rooms.length)throw 0;}catch(e){d=demoNearby(SELECTED_LOC.location_name);}renderProx(d,box);}
 function demoNearby(loc){const others=DEMO.aps.filter(a=>a.location_name!==loc),rooms=others.map((a,i)=>({location_name:a.location_name,distance_m:12+((a.ap_name.length*37+i*53)%180),network:a.network})).sort((a,b)=>a.distance_m-b.distance_m).slice(0,6);const best=rooms.reduce((x,y)=>y.network>x.network?y:x,rooms[0]);rooms.forEach(r=>r.recommended=r===best);return{origin:loc,rooms};}
 function renderProx(d,box){const rooms=(d&&d.rooms)||[];if(!rooms.length){box.innerHTML='<div class="empty">No nearby rooms with data yet.</div>';return;}
   const W=640,H=452,cx=320,cy=216,ds=rooms.map(r=>r.distance_m),dmin=Math.min(...ds),dmax=Math.max(...ds),rad=dm=>dmax===dmin?115:66+(dm-dmin)/(dmax-dmin)*82,n=rooms.length;
   let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Nearby rooms">`;[66,107,148].forEach(r=>s+=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--grid)"/>`);
   rooms.forEach((r,i)=>{const ang=(-90+i*360/n)*Math.PI/180,R=rad(r.distance_m),x=+(cx+R*Math.cos(ang)).toFixed(1),y=+(cy+R*Math.sin(ang)).toFixed(1),lx=+(cx+(R+42)*Math.cos(ang)).toFixed(1),ly=+(cy+(R+42)*Math.sin(ang)).toFixed(1),col=netHex(r.network),lc=r.recommended?'var(--violet)':'#dde1e8';
-    s+=`<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${lc}" stroke-width="${r.recommended?2.5:1.2}"/><circle cx="${x}" cy="${y}" r="24" fill="${col}1f"/><circle cx="${x}" cy="${y}" r="17" fill="${col}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${ri(r.network)}</text><text x="${lx}" y="${ly}" text-anchor="middle" font-size="11" fill="var(--ink)" font-weight="${r.recommended?700:500}">${r.recommended?'★ ':''}${r.location_name}</text><text x="${lx}" y="${ly+13}" text-anchor="middle" font-size="9.5" fill="var(--muted2)">${ri(r.distance_m)}m</text>`;});
-  s+=`<circle cx="${cx}" cy="${cy}" r="30" fill="var(--accent-bg)"/><circle cx="${cx}" cy="${cy}" r="22" fill="#fff" stroke="var(--violet)" stroke-width="2"/><text x="${cx}" y="${cy-1}" text-anchor="middle" font-size="10" fill="var(--violet)" font-weight="700">YOU</text><text x="${cx}" y="${cy+11}" text-anchor="middle" font-size="8.5" fill="var(--muted)">${(d.origin||'').slice(0,14)}</text></svg>`;
-  box.innerHTML=s;const best=rooms.find(r=>r.recommended);document.getElementById('proxRec').innerHTML=best?`<div class="banner ok" style="margin-top:12px">→ Move to <b>${best.location_name}</b> — ${ri(best.distance_m)}m away and the strongest nearby at ${ri(best.network)}/100.</div>`:'';}
+    s+=`<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${lc}" stroke-width="${r.recommended?2.5:1.2}"/><circle cx="${x}" cy="${y}" r="24" fill="${col}1f"/><circle cx="${x}" cy="${y}" r="17" fill="${col}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${ri(r.network)}</text><text x="${lx}" y="${ly}" text-anchor="middle" font-size="11" fill="var(--ink)" font-weight="${r.recommended?700:500}">${r.recommended?'★ ':''}${esc(r.location_name)}</text><text x="${lx}" y="${ly+13}" text-anchor="middle" font-size="9.5" fill="var(--muted2)">${ri(r.distance_m)}m</text>`;});
+  s+=`<circle cx="${cx}" cy="${cy}" r="30" fill="var(--accent-bg)"/><circle cx="${cx}" cy="${cy}" r="22" fill="#fff" stroke="var(--violet)" stroke-width="2"/><text x="${cx}" y="${cy-1}" text-anchor="middle" font-size="10" fill="var(--violet)" font-weight="700">YOU</text><text x="${cx}" y="${cy+11}" text-anchor="middle" font-size="8.5" fill="var(--muted)">${esc((d.origin||'').slice(0,14))}</text></svg>`;
+  box.innerHTML=s;const best=rooms.find(r=>r.recommended);document.getElementById('proxRec').innerHTML=best?`<div class="banner ok" style="margin-top:12px">→ Move to <b>${esc(best.location_name)}</b> — ${ri(best.distance_m)}m away and the strongest nearby at ${ri(best.network)}/100.</div>`:'';}
 
 /* ===== init ===== */
 function tick(){const s=Math.round((Date.now()-startedAt)/1000);tRange.title='';}

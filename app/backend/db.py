@@ -20,7 +20,12 @@ import pymysql
 import pymysql.cursors
 import math
 from pymongo import MongoClient
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+def _utcnow():
+    """Timezone-aware current UTC time (datetime.utcnow is deprecated)."""
+    return datetime.now(timezone.utc)
 
 # Credentials come from the environment, with local-dev fallbacks so nothing
 # changes when you run locally. In the cloud, set these as env vars instead.
@@ -66,6 +71,45 @@ def execute(query, params=None):
         with conn.cursor() as cur:
             cur.execute(query, params or ())
             return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def book_event_rooms(event_name, event_type, start_dt, end_dt, assignments):
+    """Insert one event row per (location_name, assigned_count) atomically.
+    Takes a row lock on overlapping events, rechecks for conflicts under the
+    lock, and either commits every row or none. Returns the list of rooms that
+    were taken between allocation and booking; an empty list means success."""
+    # autocommit must be off so the SELECT…FOR UPDATE + INSERTs share one txn
+    conn = pymysql.connect(**{**MYSQL, "autocommit": False})
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT DISTINCT l.location_name
+                           FROM event e JOIN location l ON l.location_id = e.location_id
+                           WHERE e.start_time < %s AND e.end_time > %s
+                           FOR UPDATE""", (end_dt, start_dt))
+            taken = {r["location_name"] for r in cur.fetchall()}
+            conflicts = [a for a in assignments if a["location_name"] in taken]
+            if conflicts:
+                conn.rollback()
+                return [a["location_name"] for a in conflicts]
+            for a in assignments:
+                cur.execute("SELECT location_id FROM location WHERE location_name=%s",
+                            (a["location_name"],))
+                loc = cur.fetchone()
+                if not loc:
+                    continue
+                cur.execute(
+                    """INSERT INTO event
+                       (event_name, event_type, location_id, start_time, end_time, expected_attendance)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (event_name, event_type, loc["location_id"],
+                     start_dt, end_dt, a["assign"]))
+        conn.commit()
+        return []
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -134,10 +178,15 @@ def register_student(student_id):
 
 
 def save_measurement(payload):
-    """Cross-DB flow: store in Mongo, score vs MySQL threshold, log breach to MySQL."""
+    """Cross-DB flow: store in Mongo, score vs MySQL threshold, log breach to MySQL.
+    Raises ValueError/TypeError if a metric isn't a number — the route turns
+    that into a 400 rather than letting it bubble up as a 500."""
     thr = get_threshold()
-    metrics = {k: float(payload[k]) for k in
-               ("speed_mbps", "latency_ms", "jitter_ms")}
+    try:
+        metrics = {k: float(payload[k]) for k in
+                   ("speed_mbps", "latency_ms", "jitter_ms")}
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"metric must be numeric: {e}") from None
     breached, trigger, severity, health = evaluate(metrics, thr)
 
     student_id = payload.get("student_id") or payload.get("client_id")
@@ -153,7 +202,7 @@ def save_measurement(payload):
         "gps": {"lat": payload.get("client_latitude"),
                 "lon": payload.get("client_longitude"),
                 "accuracy_m": payload.get("gps_accuracy_m")},
-        "timestamp": datetime.utcnow(),
+        "timestamp": _utcnow(),
         "breached": breached, "trigger_metric": trigger, "severity": severity,
         "health_score": health,
     }
@@ -170,17 +219,21 @@ def save_measurement(payload):
                 trigger_metric, peak_value, severity, resolved_flag, notes)
                VALUES ('measurement', %s, %s, %s, %s, %s, %s, %s, 0, %s)""",
             (str(mid), payload.get("ap_name"), loc["location_id"] if loc else None,
-             datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+             _utcnow().strftime("%Y-%m-%d %H:%M:%S"),
              trigger, peak, severity,
              f"Client {payload.get('client_id')} breached {trigger}"))
     return str(mid), breached
 
 
+_METRIC_PROJECTION = {"metrics": 1, "latency_ms": 1, "jitter_ms": 1, "speed_mbps": 1}
+
+
 def count_breached():
-    """Re-evaluate all Mongo measurements against the current threshold."""
+    """Re-evaluate all Mongo measurements against the current threshold.
+    Pulls only the metric fields instead of the full documents."""
     thr = get_threshold()
     n = 0
-    for d in measurements.find():
+    for d in measurements.find({}, _METRIC_PROJECTION):
         b, _, _, _ = evaluate(_metrics_of(d), thr)
         if b:
             n += 1
@@ -221,26 +274,32 @@ def list_incidents():
     return out
 
 
+def _measurement_by_id(measurement_id):
+    """Lookup a measurement by its Mongo _id, returning None for any malformed id."""
+    from bson import ObjectId
+    from bson.errors import InvalidId
+    try:
+        oid = ObjectId(measurement_id)
+    except (InvalidId, TypeError):
+        return None
+    return measurements.find_one({"_id": oid})
+
+
 def get_measurement(measurement_id):
     """Fetch one measurement document by its Mongo id."""
-    from bson import ObjectId
-    try:
-        return measurements.find_one({"_id": ObjectId(measurement_id)})
-    except Exception:
-        return None
+    return _measurement_by_id(measurement_id)
 
 
 def worth_staying(measurement_id):
     """Score the stored measurement against every task_profile (the spot-check)."""
-    from bson import ObjectId
-    d = measurements.find_one({"_id": ObjectId(measurement_id)})
+    d = _measurement_by_id(measurement_id)
     if not d:
         return []
     m = _metrics_of(d)
     clamp = lambda x, a, b: max(a, min(b, x))
-    comp = dict(s=clamp(m["speed_mbps"]/100, 0, 1),
-                l=clamp(1 - m["latency_ms"]/200, 0, 1),
-                j=clamp(1 - m["jitter_ms"]/50, 0, 1))
+    comp = dict(s=clamp(m["speed_mbps"] / _SPEED_FULL, 0, 1),
+                l=clamp(1 - m["latency_ms"] / _LATENCY_ZERO, 0, 1),
+                j=clamp(1 - m["jitter_ms"] / _JITTER_ZERO, 0, 1))
     out = []
     for t in sql("SELECT * FROM task_profile ORDER BY task_type_id"):
         w_s, w_l, w_j = t["speed_weight"], t["latency_weight"], t["jitter_weight"]
@@ -279,13 +338,18 @@ def _doc_time(d):
         return datetime.min
 
 
+def _latest_doc(location_name):
+    """Most recent measurement doc for a location (by timestamp, then collected_at)."""
+    return measurements.find_one(
+        {"location_name": location_name},
+        sort=[("timestamp", -1), ("collected_at", -1)],
+    )
+
+
 def _latest_health(location_name):
     """Health score of the most recent live measurement at a location, or None."""
-    docs = list(measurements.find({"location_name": location_name}))
-    if not docs:
-        return None
-    latest = max(docs, key=_doc_time)
-    return health_score(_metrics_of(latest))
+    d = _latest_doc(location_name)
+    return health_score(_metrics_of(d)) if d else None
 
 
 def nearby_aps(location_name, limit=6):
@@ -354,10 +418,8 @@ def nearby_aps(location_name, limit=6):
 # ============================================================
 def _latest_metrics(location_name):
     """The 3 metrics from the most recent live measurement at a location, or None."""
-    docs = list(measurements.find({"location_name": location_name}))
-    if not docs:
-        return None
-    return _metrics_of(max(docs, key=_doc_time))
+    d = _latest_doc(location_name)
+    return _metrics_of(d) if d else None
 
 
 def _task_fit(metrics, tw):
@@ -444,77 +506,6 @@ def allocate_event(event_key, attendees, hour, start_dt, end_dt):
             "wifi": ev["wifi"], "attendees": attendees, "placed": attendees - remaining,
             "unplaceable": max(0, remaining), "rooms": split, "feasible": remaining <= 0,
             "free_rooms": len(cand)}
-
-
-def plan_event(hour, total, task_type_id):
-    """Distribute `total` attendees across rooms at `hour`, biased toward rooms
-    that both have free capacity and suit the given task. Returns the same shape
-    the planner UI expects, plus per-room fit + data source."""
-    rows = sql("""SELECT location_name, avg_clients, capacity
-                  FROM v_usual_load_by_hour WHERE hour=%s
-                  ORDER BY avg_clients ASC""", (hour,))
-    if not rows:
-        return None
-    tw = sql("SELECT * FROM task_profile WHERE task_type_id=%s", (task_type_id,), one=True) \
-         or sql("SELECT * FROM task_profile ORDER BY task_type_id LIMIT 1", one=True)
-    task_name = tw["task_name"] if tw else ""
-
-    rooms, total_weight, total_headroom = [], 0.0, 0.0
-    for r in rows:
-        cap = float(r["capacity"] or 0)
-        usual = float(r["avg_clients"] or 0)
-        head = max(0.0, cap - usual)
-        if head <= 0:
-            continue
-        m = _latest_metrics(r["location_name"])
-        if m:
-            fit, source = _task_fit(m, tw), "live"
-        else:  # fallback: quieter room = better experience (load only, not task-specific)
-            fit = round(100 * max(0.0, 1 - (usual / cap if cap else 0)), 1)
-            source = "usual"
-        # headroom drives the split (no overload); fit tilts attendees toward suited rooms
-        weight = head * (0.4 + 0.6 * fit / 100.0)
-        rooms.append({"location_name": r["location_name"], "usual": round(usual, 1),
-                      "capacity": cap, "headroom": head, "fit": fit, "source": source,
-                      "weight": weight, "assign": 0})
-        total_weight += weight
-        total_headroom += head
-
-    if not rooms:
-        return {"feasible": False, "unplaceable": total, "rooms": [], "task_name": task_name}
-
-    if total > total_headroom:
-        for rm in rooms:
-            rm["assign"] = rm["headroom"]
-        feasible, unplaceable = False, round(total - total_headroom, 1)
-    else:
-        placed = 0
-        for rm in rooms:
-            rm["assign"] = min(rm["headroom"],
-                               round(total * rm["weight"] / total_weight) if total_weight else 0)
-            placed += rm["assign"]
-        leftover = total - placed
-        for rm in sorted(rooms, key=lambda x: -x["fit"]):   # spare seats to best-fit rooms
-            if leftover <= 0:
-                break
-            add = min(rm["headroom"] - rm["assign"], leftover)
-            if add > 0:
-                rm["assign"] += add
-                leftover -= add
-        feasible, unplaceable = True, 0
-
-    out = []
-    for rm in rooms:
-        if rm["assign"] > 0:
-            res = rm["usual"] + rm["assign"]
-            pct = res / rm["capacity"] if rm["capacity"] else 0
-            status = "Critical" if pct >= 0.9 else "High" if pct >= 0.7 else "Medium" if pct >= 0.4 else "Low"
-            out.append({"location_name": rm["location_name"], "assign": int(rm["assign"]),
-                        "usual": rm["usual"], "capacity": int(rm["capacity"]),
-                        "resulting": round(res, 1),
-                        "fit": rm["fit"], "source": rm["source"], "status": status})
-    out.sort(key=lambda r: -r["assign"])
-    return {"feasible": feasible, "unplaceable": unplaceable, "rooms": out, "task_name": task_name}
 
 
 # ============================================================
