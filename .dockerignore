@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.git/
+.venv/
+venv/
+*.jsonl
+*.sql
+db/
+TEST_CHECKLIST.md
+*.md
+.DS_Store

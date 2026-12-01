@@ -1,0 +1,7 @@
+task_type_id,task_name,speed_weight,latency_weight,packet_loss_weight,jitter_weight,signal_weight,description
+1,Browsing,25,15,15,10,35,"Best for light web use, reading, and general campus browsing."
+2,Coding,20,30,10,15,25,Prioritizes responsiveness and stable connectivity for development work.
+3,Online Interview,10,25,20,25,20,"Needs low delay, low jitter, and reliable signal quality."
+4,Video Call,10,20,20,30,20,Focuses on smooth audio/video stability and minimal packet loss.
+5,Assignment Upload,45,10,10,5,30,Best for large file uploads where throughput matters most.
+6,Coding Contest,15,35,10,20,20,Prioritizes low latency and stable performance under pressure.

@@ -1,0 +1,2 @@
+threshold_id,profile_name,ap_model,max_connected_users,max_bandwidth_utilization_pct,max_airtime_utilization_pct,max_channel_utilization_pct,max_latency_ms,max_packet_loss_pct,min_signal_dbm,notes
+1,Aruba AP 515 Default,Aruba AP 515,30,75,80,70,120,2.0,-70,Single threshold profile applied to all APs of the same model.

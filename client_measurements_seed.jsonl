@@ -1,0 +1,10 @@
+{"client_id": "1", "location_name": "Seminar Hall", "task_type_id": 1, "speed_mbps": 20.0, "latency_ms": 21.1, "jitter_ms": 17.8, "collected_at": "2026-10-22 10:46:16"}
+{"client_id": "2", "location_name": "Lab 1", "task_type_id": 2, "speed_mbps": 78.4, "latency_ms": 14.3, "jitter_ms": 3.2, "collected_at": "2026-10-22 11:12:03"}
+{"client_id": "3", "location_name": "CAD Lab 1", "task_type_id": 5, "speed_mbps": 92.1, "latency_ms": 11.7, "jitter_ms": 2.4, "collected_at": "2026-10-22 12:05:41"}
+{"client_id": "4", "location_name": "Room ISE110", "task_type_id": 3, "speed_mbps": 64.0, "latency_ms": 18.9, "jitter_ms": 5.1, "collected_at": "2026-10-22 13:22:10"}
+{"client_id": "5", "location_name": "Lab 4", "task_type_id": 4, "speed_mbps": 22.7, "latency_ms": 68.4, "jitter_ms": 19.3, "collected_at": "2026-10-22 14:01:55"}
+{"client_id": "6", "location_name": "Room IS224", "task_type_id": 2, "speed_mbps": 15.9, "latency_ms": 88.1, "jitter_ms": 24.7, "collected_at": "2026-10-22 15:18:33"}
+{"client_id": "7", "location_name": "Lab 2", "task_type_id": 3, "speed_mbps": 6.1, "latency_ms": 142.7, "jitter_ms": 33.5, "collected_at": "2026-10-23 09:03:27"}
+{"client_id": "8", "location_name": "CAD Lab 2", "task_type_id": 1, "speed_mbps": 2.8, "latency_ms": 191.4, "jitter_ms": 41.2, "collected_at": "2026-10-23 09:47:50"}
+{"client_id": "9", "location_name": "Room IS301", "task_type_id": 4, "speed_mbps": 4.5, "latency_ms": 205.6, "jitter_ms": 38.9, "collected_at": "2026-10-23 10:15:08"}
+{"client_id": "10", "location_name": "Lab ASL011", "task_type_id": 6, "speed_mbps": 8.3, "latency_ms": 131.4, "jitter_ms": 29.1, "collected_at": "2026-10-23 10:52:36"}
