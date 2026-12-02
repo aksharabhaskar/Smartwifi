@@ -77,33 +77,43 @@ def execute(query, params=None):
 
 def book_event_rooms(event_name, event_type, start_dt, end_dt, assignments):
     """Insert one event row per (location_name, assigned_count) atomically.
-    Takes a row lock on overlapping events, rechecks for conflicts under the
-    lock, and either commits every row or none. Returns the list of rooms that
-    were taken between allocation and booking; an empty list means success."""
+    Locks the target room rows FOR UPDATE so two admins booking the same free
+    room concurrently are serialized here — even when there are no overlapping
+    event rows yet to lock. Returns the list of rooms that were taken between
+    allocation and booking; an empty list means success."""
     # autocommit must be off so the SELECT…FOR UPDATE + INSERTs share one txn
     conn = pymysql.connect(**{**MYSQL, "autocommit": False})
     try:
         with conn.cursor() as cur:
+            names = [a["location_name"] for a in assignments]
+            loc_map = {}
+            if names:
+                placeholders = ",".join(["%s"] * len(names))
+                cur.execute(
+                    f"""SELECT location_id, location_name FROM location
+                        WHERE location_name IN ({placeholders}) FOR UPDATE""",
+                    names,
+                )
+                loc_map = {r["location_name"]: r["location_id"] for r in cur.fetchall()}
+
             cur.execute("""SELECT DISTINCT l.location_name
                            FROM event e JOIN location l ON l.location_id = e.location_id
-                           WHERE e.start_time < %s AND e.end_time > %s
-                           FOR UPDATE""", (end_dt, start_dt))
+                           WHERE e.start_time < %s AND e.end_time > %s""",
+                        (end_dt, start_dt))
             taken = {r["location_name"] for r in cur.fetchall()}
             conflicts = [a for a in assignments if a["location_name"] in taken]
             if conflicts:
                 conn.rollback()
                 return [a["location_name"] for a in conflicts]
             for a in assignments:
-                cur.execute("SELECT location_id FROM location WHERE location_name=%s",
-                            (a["location_name"],))
-                loc = cur.fetchone()
-                if not loc:
+                loc_id = loc_map.get(a["location_name"])
+                if loc_id is None:
                     continue
                 cur.execute(
                     """INSERT INTO event
                        (event_name, event_type, location_id, start_time, end_time, expected_attendance)
                        VALUES (%s,%s,%s,%s,%s,%s)""",
-                    (event_name, event_type, loc["location_id"],
+                    (event_name, event_type, loc_id,
                      start_dt, end_dt, a["assign"]))
         conn.commit()
         return []
@@ -553,6 +563,8 @@ def ap_map_with_network(for_topology=False):
             "ap_name": r.get("ap_name"),
             "location_name": nm,
             "floor": r.get("floor"),
+            "latitude": r.get("latitude"),
+            "longitude": r.get("longitude"),
             "usual_clients": usual,                      # whole number
             "capacity": cap,                             # seats
             "pct_capacity": pct,                         # %

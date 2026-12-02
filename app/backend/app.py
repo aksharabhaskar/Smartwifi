@@ -256,11 +256,14 @@ def schedule_event():
     for f in ('event', 'attendees', 'date', 'start', 'end'):
         if f not in d:
             return jsonify({"error": f"Missing field: {f}"}), 400
-    sh, eh = int(d['start']), int(d['end'])
+    try:
+        sh, eh, attendees = int(d['start']), int(d['end']), int(d['attendees'])
+    except (TypeError, ValueError):
+        return jsonify({"error": "start, end and attendees must be integers."}), 400
     if eh <= sh:
         return jsonify({"error": "End time must be after start time."}), 400
     start_dt, end_dt, hour = _slot(d['date'], sh, eh)
-    plan = db.allocate_event(d['event'], int(d['attendees']), hour, start_dt, end_dt)
+    plan = db.allocate_event(d['event'], attendees, hour, start_dt, end_dt)
     if not plan['rooms']:
         return jsonify({"error": "No free rooms for that slot.", **plan}), 409
     # Atomic booking: a concurrent admin cannot slip a conflicting event in
@@ -317,14 +320,15 @@ def create_event():
     loc = db.sql("SELECT location_id FROM location WHERE location_name=%s", (data['location_name'],), one=True)
     if not loc:
         return jsonify({"error": "Location not found"}), 404
-    # Refuse a double-booking: this room must be free for the requested slot.
-    if data['location_name'] in db.busy_locations(data['start_time'], data['end_time']):
+    # Route through the atomic booking path so a concurrent admin can't slip a
+    # conflicting event in between the check and the insert.
+    conflicts = db.book_event_rooms(
+        data['event_name'], data['event_type'],
+        data['start_time'], data['end_time'],
+        [{"location_name": data['location_name'], "assign": data['expected_attendance']}])
+    if conflicts:
         return jsonify({"error": f"{data['location_name']} is already booked for an overlapping time."}), 409
-    eid = db.execute("""INSERT INTO event (event_name, event_type, location_id, start_time, end_time, expected_attendance)
-                        VALUES (%s,%s,%s,%s,%s,%s)""",
-                     (data['event_name'], data['event_type'], loc['location_id'],
-                      data['start_time'], data['end_time'], data['expected_attendance']))
-    return jsonify({"event_id": eid}), 201
+    return jsonify({"scheduled": True}), 201
 
 
 if __name__ == '__main__':
